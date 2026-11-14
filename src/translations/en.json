@@ -2713,6 +2713,7 @@
     "lyrics_show": "Show lyrics for this track",
     "lyrics_hide": "Hide lyrics for this track",
     "lyrics_loading": "Lyrics are being fetched...",
+    "lyrics_back_to_current": "Back to current line",
     "show_audio_chain_details": "Show audio pipeline details",
     "show_less": "Show less",
     "show_more": "Show more",

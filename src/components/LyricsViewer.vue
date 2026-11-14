@@ -8,10 +8,19 @@
       {{ $t("no_lyrics_available") }}
     </div>
     <!-- Synced lyrics: always mounted when timestamps exist so DOM is ready for transition -->
+    <!-- With manual scroll the container owns vertical drags: the browser
+         leaves them to the touch handlers, and a swipe on the lyrics does not
+         close the fullscreen player. -->
     <div
       v-else-if="hasTimestamps"
       ref="syncedContainerRef"
-      class="synced-container"
+      :class="['synced-container', { 'touch-pan-x': props.allowManualScroll }]"
+      :data-no-panel-drag="props.allowManualScroll || undefined"
+      @wheel="manualScroll.onWheel"
+      @touchstart.passive="manualScroll.onTouchStart"
+      @touchmove.passive="manualScroll.onTouchMove"
+      @touchend.passive="manualScroll.onTouchEnd"
+      @touchcancel.passive="manualScroll.onTouchEnd"
     >
       <Transition name="intro-fade">
         <div v-if="beforeFirstLyric" class="lyrics-intro">
@@ -27,28 +36,15 @@
       <div
         :class="['synced-content', { 'read-as-prose': isTranscript }]"
         :style="{
-          transform: `translateY(${contentTranslateY}px)`,
-          transition: contentTransitionEnabled ? undefined : 'none',
+          transform: `translateY(${shownTranslateY}px)`,
+          transition: contentTransition,
         }"
       >
         <div
           v-for="(line, index) in displayLines"
           :key="index"
           :ref="(el) => setLineRef(el as HTMLElement | null, index)"
-          :class="[
-            'lyrics-line',
-            {
-              active: activeLyricIndex === index,
-              'lyrics-line--far':
-                activeLyricIndex >= 0 &&
-                (index === activeLyricIndex + 2 ||
-                  index === activeLyricIndex - 1),
-              'lyrics-line--hidden':
-                activeLyricIndex >= 0
-                  ? index < activeLyricIndex - 1 || index > activeLyricIndex + 2
-                  : index > 2,
-            },
-          ]"
+          :class="['lyrics-line', lineClasses(index)]"
         >
           <!-- Lyric text -->
           <template v-if="!line.isBreak">
@@ -81,6 +77,16 @@
           </template>
         </div>
       </div>
+      <Button
+        v-if="isManualScroll"
+        variant="overlay"
+        size="sm"
+        class="absolute bottom-4 left-1/2 z-[2] -translate-x-1/2"
+        @click="manualScroll.resume"
+      >
+        <LocateFixed />
+        {{ $t("lyrics_back_to_current") }}
+      </Button>
     </div>
     <!-- Non-synced lyrics: simple scrollable list (hidden in karaoke mode) -->
     <ScrollArea
@@ -101,8 +107,15 @@
 </template>
 
 <script setup lang="ts">
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
+import { useLyricsManualScroll } from "@/composables/lyrics/useLyricsManualScroll";
+import {
+  getLyricsScrollBounds,
+  translateToAnchor,
+  type LyricsLineBox,
+} from "@/helpers/lyrics_scroll";
 import { parseLrcLine } from "@/helpers/lrcParser";
 import {
   MediaType,
@@ -111,6 +124,7 @@ import {
   Track,
 } from "@/plugins/api/interfaces";
 import { $t } from "@/plugins/i18n";
+import { LocateFixed } from "@lucide/vue";
 import Color from "color";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
@@ -133,6 +147,7 @@ interface Props {
   highlightAhead?: boolean;
   offset?: number;
   syncDisabled?: boolean;
+  allowManualScroll?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -147,6 +162,7 @@ const props = withDefaults(defineProps<Props>(), {
   highlightAhead: true,
   offset: 0,
   syncDisabled: false,
+  allowManualScroll: false,
 });
 
 // A podcast transcript is prose to read rather than lyrics to sing along to, so
@@ -414,17 +430,81 @@ const findActiveLineIndex = (positionMs: number): number => {
   return index;
 };
 
+const getAnchorY = (container: HTMLElement) =>
+  container.clientHeight * (props.anticipation > 0 ? 0.5 : 0.35);
+
+const getLineBox = (el: HTMLElement): LyricsLineBox => ({
+  top: el.offsetTop,
+  height: el.offsetHeight,
+});
+
 const computeTranslateY = (index: number) => {
   const el = lineRefs.get(index);
   const container = syncedContainerRef.value;
   if (!el || !container) return;
 
-  const containerHeight = container.clientHeight;
-  const anchorY = containerHeight * (props.anticipation > 0 ? 0.5 : 0.35);
-  const lineTop = el.offsetTop;
-  const lineHeight = el.offsetHeight;
+  contentTranslateY.value = translateToAnchor(
+    getAnchorY(container),
+    getLineBox(el),
+  );
+};
 
-  contentTranslateY.value = anchorY - lineTop - lineHeight / 2;
+// Manual scrolling: only once the lyrics have started, since before that the
+// content waits below the view, under the intro card.
+const manualScrollEnabled = computed(
+  () =>
+    props.allowManualScroll &&
+    activeLyricIndex.value >= 0 &&
+    !beforeFirstLyric.value,
+);
+
+const getManualScrollBounds = () => {
+  const container = syncedContainerRef.value;
+  const firstLine = lineRefs.get(0);
+  const lastLine = lineRefs.get(displayLines.value.length - 1);
+  if (!container || !firstLine || !lastLine) return undefined;
+  return getLyricsScrollBounds(
+    getAnchorY(container),
+    getLineBox(firstLine),
+    getLineBox(lastLine),
+  );
+};
+
+// With sync turned off nothing moves on its own, so the view only goes back to
+// the current line from the button.
+const manualScroll = useLyricsManualScroll({
+  enabled: manualScrollEnabled,
+  autoResume: computed(() => !props.syncDisabled),
+  liveOffset: () => contentTranslateY.value,
+  bounds: getManualScrollBounds,
+  pageHeight: () => syncedContainerRef.value?.clientHeight ?? 0,
+});
+const isManualScroll = manualScroll.isActive;
+
+// The content follows the finger or the wheel directly, and glides back to
+// the current line when the view resumes following playback.
+const shownTranslateY = computed(() =>
+  isManualScroll.value ? manualScroll.offset.value : contentTranslateY.value,
+);
+const contentTransition = computed(() =>
+  contentTransitionEnabled.value && !isManualScroll.value ? undefined : "none",
+);
+
+// Lines away from the current one fade out while following playback; when
+// scrolling by hand every line stays readable.
+const lineClasses = (index: number) => {
+  const active = activeLyricIndex.value;
+  const following = !isManualScroll.value;
+  return {
+    active: active === index,
+    "lyrics-line--far":
+      following &&
+      active >= 0 &&
+      (index === active + 2 || index === active - 1),
+    "lyrics-line--hidden":
+      following &&
+      (active >= 0 ? index < active - 1 || index > active + 2 : index > 2),
+  };
 };
 
 // Watch for lyrics data changes
@@ -434,6 +514,7 @@ watch(
     activeLyricIndex.value = -1;
     contentTranslateY.value = 99999;
     contentTransitionEnabled.value = false;
+    manualScroll.resume();
     lineRefs.clear();
     fetchLyrics();
     nextTick(() => {

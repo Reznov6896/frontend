@@ -223,6 +223,7 @@
               :lrc-lyrics="currentLyrics.synced"
               :offset="lyricsOffset"
               :sync-disabled="isEpisode && !transcriptSyncEnabled"
+              allow-manual-scroll
             />
           </div>
           <!-- Unified queue list: played → now playing → up next (virtualized) -->
