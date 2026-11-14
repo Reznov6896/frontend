@@ -169,8 +169,7 @@ import {
   type MediaItemChapter,
 } from "@/plugins/api/interfaces";
 import { store } from "@/plugins/store";
-import { useActiveAudioSource } from "@/composables/activeAudioSource";
-import { useActiveSource } from "@/composables/activeSource";
+import { useCanSeek } from "@/composables/useCanSeek";
 import {
   resolveCurrentChapter,
   computeChapterTicks,
@@ -179,7 +178,7 @@ import {
 import { formatDuration } from "@/helpers/utils";
 import { $t } from "@/plugins/i18n";
 import { useUserPreferences } from "@/composables/userPreferences";
-import { ref, computed, watch, toRef, onUnmounted } from "vue";
+import { ref, computed, watch, onUnmounted } from "vue";
 import {
   hasRadioSongTiming,
   resolveActiveElapsedTime,
@@ -214,10 +213,7 @@ const props = withDefaults(defineProps<Props>(), {
   bookmarks: () => [],
 });
 
-const { activeSource } = useActiveSource(toRef(store, "activePlayer"));
-const { activeAudioSource } = useActiveAudioSource(
-  toRef(store, "activePlayer"),
-);
+const { canSeek } = useCanSeek();
 const { getPreference } = useUserPreferences();
 const showChapterProgress = getPreference("audiobook_chapter_progress", true);
 
@@ -299,32 +295,6 @@ onUnmounted(() => {
 });
 
 // computed properties
-const canSeek = computed(() => {
-  if (store.activePlayer?.powered === false) return false;
-  const currentMediaDuration = store.activePlayer?.current_media?.duration;
-  const currentMediaHasDuration = !!currentMediaDuration;
-
-  // AudioSource queue items carry their own capability flags; defer to them
-  // before falling back to the player's source-list source.
-  if (activeAudioSource.value) {
-    return activeAudioSource.value.can_seek && currentMediaHasDuration;
-  }
-
-  // Check if active source allows seeking
-  if (activeSource.value) {
-    // Disallow seeking for radio streams (or other duration-less streams)
-    const isRadio =
-      store.activePlayer?.current_media?.media_type == MediaType.RADIO ||
-      store.activePlayer?.current_media?.duration == null;
-    if (isRadio) return false;
-
-    // If the active source reports can_seek, allow seeking when there is a
-    // duration available.
-    if (activeSource.value.can_seek && currentMediaHasDuration) return true;
-  }
-  return false;
-});
-
 const serverTiming = computed(() => resolveActiveTiming());
 
 const absoluteElapsedTime = computed(() => {

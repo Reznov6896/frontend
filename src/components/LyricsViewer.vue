@@ -45,6 +45,7 @@
           :key="index"
           :ref="(el) => setLineRef(el as HTMLElement | null, index)"
           :class="['lyrics-line', lineClasses(index)]"
+          @click="onLineClick(line)"
         >
           <!-- Lyric text -->
           <template v-if="!line.isBreak">
@@ -148,6 +149,7 @@ interface Props {
   offset?: number;
   syncDisabled?: boolean;
   allowManualScroll?: boolean;
+  allowSeek?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -163,7 +165,13 @@ const props = withDefaults(defineProps<Props>(), {
   offset: 0,
   syncDisabled: false,
   allowManualScroll: false,
+  allowSeek: false,
 });
+
+const emit = defineEmits<{
+  /** A line was clicked: the playback position, in seconds, it starts at. */
+  seek: [position: number];
+}>();
 
 // A podcast transcript is prose to read rather than lyrics to sing along to, so
 // it is left aligned and spaced for full sentences.
@@ -481,6 +489,15 @@ const manualScroll = useLyricsManualScroll({
 });
 const isManualScroll = manualScroll.isActive;
 
+// Clicking a line jumps playback to it. The lyrics offset is taken back out,
+// so the line that was clicked is the one that lights up, and the view
+// follows playback again from there.
+const onLineClick = (line: DisplayLine) => {
+  if (!props.allowSeek || line.isBreak) return;
+  emit("seek", Math.max(0, line.time - props.offset));
+  manualScroll.resume();
+};
+
 // The content follows the finger or the wheel directly, and glides back to
 // the current line when the view resumes following playback.
 const shownTranslateY = computed(() =>
@@ -504,6 +521,8 @@ const lineClasses = (index: number) => {
     "lyrics-line--hidden":
       following &&
       (active >= 0 ? index < active - 1 || index > active + 2 : index > 2),
+    "lyrics-line--seekable":
+      props.allowSeek && !displayLines.value[index].isBreak,
   };
 };
 
@@ -674,6 +693,21 @@ onBeforeUnmount(() => {
 .lyrics-line.active {
   opacity: 1;
   color: v-bind(textColor);
+}
+
+/* A line that seeks on click. One that has faded out is not a target. */
+.lyrics-line.lyrics-line--seekable {
+  cursor: pointer;
+}
+
+.lyrics-line.lyrics-line--seekable.lyrics-line--hidden {
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .lyrics-line.lyrics-line--seekable:not(.active):hover {
+    opacity: 0.7;
+  }
 }
 
 /* Transcript text: prose alignment and spacing instead of sing-along styling */

@@ -222,3 +222,45 @@ describe("LyricsViewer manual scroll", () => {
     expect(backButton().exists()).toBe(false);
   });
 });
+
+describe("LyricsViewer seek", () => {
+  const line = (text: string) =>
+    wrapper!.findAll(".lyrics-line").find((el) => el.text() === text)!;
+
+  it("asks for the time of the line that was clicked", async () => {
+    await mountPlaying({ allowSeek: true });
+
+    await line("four").trigger("click");
+
+    expect(wrapper!.emitted("seek")).toEqual([[7]]);
+  });
+
+  it("takes the lyrics offset back out", async () => {
+    await mountPlaying({ allowSeek: true, offset: 2 });
+
+    await line("four").trigger("click");
+    await line("one").trigger("click");
+
+    expect(wrapper!.emitted("seek")).toEqual([[5], [0]]);
+  });
+
+  it("follows playback again after a click", async () => {
+    await mountPlaying({ allowManualScroll: true, allowSeek: true });
+    await scrollWheel(100);
+    expect(backButton().exists()).toBe(true);
+
+    await line("five").trigger("click");
+
+    expect(wrapper!.emitted("seek")).toEqual([[9]]);
+    expect(backButton().exists()).toBe(false);
+  });
+
+  it("ignores clicks unless enabled", async () => {
+    await mountPlaying();
+
+    await line("four").trigger("click");
+
+    expect(wrapper!.emitted("seek")).toBeUndefined();
+    expect(wrapper!.findAll(".lyrics-line--seekable")).toHaveLength(0);
+  });
+});

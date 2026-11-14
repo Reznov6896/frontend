@@ -224,6 +224,8 @@
               :offset="lyricsOffset"
               :sync-disabled="isEpisode && !transcriptSyncEnabled"
               allow-manual-scroll
+              :allow-seek="canSeek"
+              @seek="seekToLyric"
             />
           </div>
           <!-- Unified queue list: played → now playing → up next (virtualized) -->
@@ -515,6 +517,7 @@ import { Button } from "@/components/ui/button";
 import { useLyricsElapsedTime } from "@/composables/lyrics/useLyricsElapsedTime";
 import { useLyricsOffset } from "@/composables/lyrics/useLyricsOffset";
 import { useActiveTrackWaveform } from "@/composables/useActiveTrackWaveform";
+import { useCanSeek } from "@/composables/useCanSeek";
 import { useCommandCenter } from "@/composables/useCommandCenter";
 import { setStatusBarColorOverride } from "@/composables/useStatusBarColor";
 import { isDark } from "@/composables/useThemePreference";
@@ -815,6 +818,14 @@ const lyricsVisible = computed(
   () => store.showFullscreenPlayer && showLyrics.value,
 );
 const { elapsedTime: lyricsElapsedTime } = useLyricsElapsedTime(lyricsVisible);
+
+// A click on a lyric line plays from it. The server seeks in whole seconds,
+// so round down to start just before the line rather than inside it.
+const { canSeek } = useCanSeek();
+const seekToLyric = (position: number) => {
+  if (!canSeek.value || !store.activePlayer) return;
+  api.playerCommandSeek(store.activePlayer.player_id, Math.floor(position));
+};
 
 // If the panel was opened optimistically while lyrics were still loading but
 // the track turns out to have none, close it again so we don't show an empty
